@@ -1,25 +1,28 @@
 package com.android.serialportkotlinapp
 
 import android.os.Bundle
-import android.serialport.SerialPort
 import android.util.Log
 import android.view.View
 import android.widget.Button
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
-import java.io.File
 import java.io.IOException
 
 class MainActivity : AppCompatActivity(), View.OnClickListener {
 
     private val TAG = "serialport"
-    private var mSerialPort: SerialPort? = null
+    private val mSerialPortManager = SerialPortManager()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContentView(R.layout.activity_main)
         initView()
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        mSerialPortManager.closeSerialPort()
     }
 
     private fun initView() {
@@ -37,16 +40,17 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
             val baudrate = 9600
             val type = 1
 
-            mSerialPort = SerialPort(
-                device = File(path),
-                baudrate = baudrate,
-                databit = 8,
-                parity = 0,
-                stopbit = 1,
-                type = type
-            )
+            val success = mSerialPortManager.openSerialPort(path, baudrate, type)
+            if (success) {
+                Log.d(TAG, "Serial port opened successfully: $path")
 
-            Log.d(TAG, "Serial port opened successfully: $path")
+                // Example of setting up listener
+                mSerialPortManager.onDataReceivedListener = { bytes ->
+                    val received = String(bytes)
+                    Log.d(TAG, "Received data: $received")
+                    // If updating UI, remember to use runOnUiThread
+                }
+            }
         } catch (e: SecurityException) {
             Log.e(TAG, "You do not have read/write permission to the serial port.")
         } catch (e: IOException) {
@@ -57,11 +61,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
     }
 
     private fun sendData() {
-        Log.d(TAG, "sendData: send btn clicked!!!")
-        mSerialPort?.let { port ->
-            // You can replace "Hello SerialPort" with the actual data you want to send
-            SerialPortHelper.sendString(port, "Hello SerialPort")
-        } ?: Log.e(TAG, "SerialPort is not open")
+        mSerialPortManager.sendData("Hello SerialPort")
     }
 
     override fun onClick(p0: View?) {
