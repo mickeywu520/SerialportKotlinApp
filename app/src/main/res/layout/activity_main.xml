@@ -53,6 +53,31 @@
             android:layout_width="16dp"
             android:layout_height="wrap_content"/>
 
+        <EditText
+            android:id="@+id/edit_station_id"
+            android:layout_width="100dp"
+            android:layout_height="wrap_content"
+            android:hint="Station ID"
+            android:inputType="number"
+            android:text="1"/>
+
+        <Space
+            android:layout_width="8dp"
+            android:layout_height="wrap_content"/>
+
+        <EditText
+            android:id="@+id/edit_slave_count"
+            android:layout_width="100dp"
+            android:layout_height="wrap_content"
+            android:hint="Slave Count"
+            android:inputType="number"
+            android:visibility="gone"
+            android:text="3"/>
+
+        <Space
+            android:layout_width="8dp"
+            android:layout_height="wrap_content"/>
+
         <Button
             android:id="@+id/button_stress"
             android:layout_width="wrap_content"
@@ -61,6 +86,7 @@
     </LinearLayout>
 
     <LinearLayout
+        android:id="@+id/layout_status_container"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:orientation="vertical"
@@ -74,20 +100,18 @@
             android:text="Status: Idle"
             android:textSize="16sp" />
 
-        <TextView
-            android:id="@+id/text_received_count"
-            android:layout_width="wrap_content"
+        <ScrollView
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Received/Ack: 0"
-            android:textSize="16sp" />
-
-        <TextView
-            android:id="@+id/text_timeout_count"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:text="Timeout: 0"
-            android:textSize="16sp"
-            android:textColor="#FF0000" />
+            android:maxHeight="300dp">
+             <TextView
+                android:id="@+id/text_result_log"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="Results will be shown here..."
+                android:textSize="14sp"
+                android:paddingTop="8dp"/>
+        </ScrollView>
 
     </LinearLayout>
 

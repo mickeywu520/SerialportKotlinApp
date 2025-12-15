@@ -4,6 +4,7 @@ import android.os.Bundle
 import android.util.Log
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
 import android.widget.TextView
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
@@ -11,6 +12,7 @@ import com.google.android.material.switchmaterial.SwitchMaterial
 import kotlinx.coroutines.*
 import java.io.IOException
 import java.nio.charset.StandardCharsets
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicInteger
 
 class MainActivity : AppCompatActivity(), View.OnClickListener {
@@ -22,8 +24,9 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
     private lateinit var switchMode: SwitchMaterial
     private lateinit var btnStress: Button
     private lateinit var textStatus: TextView
-    private lateinit var textReceivedCount: TextView
-    private lateinit var textTimeoutCount: TextView
+    private lateinit var editStationId: EditText
+    private lateinit var editSlaveCount: EditText
+    private lateinit var textResultLog: TextView
 
     // State
     private var isMaster = false
@@ -31,17 +34,17 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
     private var stressJob: Job? = null
     private val scope = CoroutineScope(Dispatchers.Main + Job())
 
-    // Counters
-    private val receivedCount = AtomicInteger(0)
-    private val timeoutCount = AtomicInteger(0)
+    // Stats
+    data class StationStats(var received: Int = 0, var timeout: Int = 0)
+    private val stationStatsMap = ConcurrentHashMap<Int, StationStats>()
 
     // Protocol
-    private val CMD_PING = "PING"
-    private val CMD_ACK = "ACK"
+    private val CMD_PING_PREFIX = "PING:"
+    private val CMD_ACK_PREFIX = "ACK:"
 
     // Master waiting logic
     private var waitingForAck = false
-    private var lastPingTime = 0L
+    private var currentTargetStationId = -1
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -60,24 +63,40 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
     private fun initView() {
         findViewById<Button>(R.id.button_open_port).setOnClickListener(this)
         findViewById<Button>(R.id.button_send_data).setOnClickListener(this)
-
         switchMode = findViewById(R.id.switch_mode)
         btnStress = findViewById(R.id.button_stress)
         textStatus = findViewById(R.id.text_status)
-        textReceivedCount = findViewById(R.id.text_received_count)
-        textTimeoutCount = findViewById(R.id.text_timeout_count)
+        editStationId = findViewById(R.id.edit_station_id)
+        editSlaveCount = findViewById(R.id.edit_slave_count)
+        textResultLog = findViewById(R.id.text_result_log)
 
         btnStress.setOnClickListener(this)
 
         switchMode.setOnCheckedChangeListener { _, isChecked ->
             isMaster = isChecked
-            resetCounters()
-            updateStatus("Mode changed to ${if (isMaster) "Master" else "Slave"}")
+            updateUIForMode()
+
             // If mode changes during stress test, stop it
             if (isStressTesting) {
                 stopStressTest()
             }
         }
+
+        // Initialize UI state
+        updateUIForMode()
+    }
+
+    private fun updateUIForMode() {
+        if (isMaster) {
+            editStationId.visibility = View.GONE
+            editSlaveCount.visibility = View.VISIBLE
+            updateStatus("Mode: Master")
+        } else {
+            editStationId.visibility = View.VISIBLE
+            editSlaveCount.visibility = View.GONE
+            updateStatus("Mode: Slave")
+        }
+        textResultLog.text = ""
     }
 
     private fun openPort() {
@@ -90,7 +109,6 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
             val success = mSerialPortManager.openSerialPort(path, baudrate, type)
             if (success) {
                 updateStatus("Serial port opened: $path")
-
                 mSerialPortManager.onDataReceivedListener = { bytes ->
                     val received = String(bytes, StandardCharsets.UTF_8).trim()
                     Log.d(TAG, "Received data: $received")
@@ -110,53 +128,75 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
     }
 
     private fun startStressTest() {
-        if (!isMaster) {
-            updateStatus("Stress test is only available in Master mode")
-            return
+        if (isStressTesting) return
+
+        // Validate inputs
+        if (isMaster) {
+            val countStr = editSlaveCount.text.toString()
+            if (countStr.isEmpty() || countStr.toIntOrNull() == null) {
+                updateStatus("Error: Invalid Slave Count")
+                return
+            }
+        } else {
+            val idStr = editStationId.text.toString()
+            if (idStr.isEmpty() || idStr.toIntOrNull() == null) {
+                updateStatus("Error: Invalid Station ID")
+                return
+            }
         }
 
-        if (isStressTesting) return
         isStressTesting = true
         btnStress.text = "Stop Stress"
-        resetCounters()
+        resetStats()
+
+        if (isMaster) {
+            startMasterLoop()
+        } else {
+            updateStatus("Slave listening (ID: ${editStationId.text})...")
+        }
+    }
+
+    private fun startMasterLoop() {
+        val slaveCount = editSlaveCount.text.toString().toInt()
 
         stressJob = scope.launch(Dispatchers.IO) {
+            var currentId = 1
+
             while (isActive && isStressTesting) {
-                // 1. Send PING
+                currentTargetStationId = currentId
+
+                // 1. Send PING to current station
                 waitingForAck = true
-                lastPingTime = System.currentTimeMillis()
-                mSerialPortManager.sendData(CMD_PING)
+                val cmd = "$CMD_PING_PREFIX$currentId"
+                mSerialPortManager.sendData(cmd)
 
                 withContext(Dispatchers.Main) {
-                    textStatus.text = "Status: Sent PING..."
+                    textStatus.text = "Polling Station $currentId..."
                 }
 
-                // 2. Wait 1 second for ACK (or timeout)
-                // We check every 100ms if ACK arrived (handled in onDataReceivedListener)
+                // 2. Wait for ACK (max 1000ms)
                 var timeElapsed = 0L
-                while (waitingForAck && timeElapsed < 1000) {
-                    delay(100)
-                    timeElapsed += 100
+                val timeout = 1000L
+                while (waitingForAck && timeElapsed < timeout) {
+                    delay(50)
+                    timeElapsed += 50
                 }
 
                 if (waitingForAck) {
                     // Timeout occurred
-                    val currentTimeout = timeoutCount.incrementAndGet()
-                    withContext(Dispatchers.Main) {
-                        textTimeoutCount.text = "Timeout: $currentTimeout"
-                        textStatus.text = "Status: Timeout waiting for ACK"
-                    }
-                } else {
-                    // ACK received (waitingForAck set to false in handleReceivedData)
-                     // Counters updated in handleReceivedData
+                    updateStats(currentId, false)
                 }
+                // Else: ACK was received and handled in handleReceivedData, which called updateStats(currentId, true)
 
-                // Ensure roughly 1 second cycle if ACK came back very fast
-                // or just loop immediately. Requirement said "send a command every second".
-                // So let's align the timing.
-                val cycleTime = System.currentTimeMillis() - lastPingTime
-                if (cycleTime < 1000) {
-                    delay(1000 - cycleTime)
+                // 3. Move to next station
+                currentId++
+                if (currentId > slaveCount) {
+                    currentId = 1
+                    // Add a small delay after a full cycle or between messages to avoid flooding
+                    delay(100)
+                } else {
+                    // Small delay between polls to give slaves time to release bus (RS485 half-duplex)
+                    delay(50)
                 }
             }
         }
@@ -170,36 +210,92 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
     }
 
     private fun handleReceivedData(data: String) {
+        if (!isStressTesting && !isMaster) {
+            // If not stress testing, simple echo or ignore?
+            // Let's allow slave to respond even if 'Stress Test' button isn't clicked locally,
+            // usually slave is always passive. But user requirement implies "start stress" sets parameters.
+            // Let's assume slave needs to be "Ready" (Stress Test button clicked) to respond?
+            // Or maybe Slave just always responds if port is open.
+            // Let's check "isStressTesting" to know if we should enforce Station ID logic strictly from UI.
+        }
+
         if (isMaster) {
-            // Master logic: Expecting ACK
-            if (data == CMD_ACK) {
-                if (waitingForAck) {
+            // Master logic: Expecting ACK:ID
+            if (data.startsWith(CMD_ACK_PREFIX)) {
+                val idStr = data.substringAfter(CMD_ACK_PREFIX)
+                val id = idStr.toIntOrNull()
+
+                if (id == currentTargetStationId && waitingForAck) {
                     waitingForAck = false
-                    val count = receivedCount.incrementAndGet()
-                    textReceivedCount.text = "Received/Ack: $count"
-                    textStatus.text = "Status: Received ACK"
+                    updateStats(id, true)
                 }
             }
         } else {
-            // Slave logic: Expecting PING, send ACK
-            if (data == CMD_PING) {
-                mSerialPortManager.sendData(CMD_ACK)
-                val count = receivedCount.incrementAndGet()
-                textReceivedCount.text = "Received/Ack: $count"
-                textStatus.text = "Status: Received PING, Sent ACK"
+            // Slave logic: Expecting PING:TargetID
+            if (data.startsWith(CMD_PING_PREFIX)) {
+                val targetIdStr = data.substringAfter(CMD_PING_PREFIX)
+                val targetId = targetIdStr.toIntOrNull()
+
+                // Read my ID from UI
+                val myIdStr = editStationId.text.toString()
+                val myId = myIdStr.toIntOrNull()
+
+                if (targetId != null && targetId == myId) {
+                    // Simulate processing time if needed
+                    // Send ACK
+                    mSerialPortManager.sendData("$CMD_ACK_PREFIX$myId")
+
+                    // Update Slave UI to show we responded
+                    val stats = stationStatsMap.getOrPut(myId) { StationStats() }
+                    stats.received++
+                    updateResultLog()
+                }
             }
         }
     }
 
-    private fun resetCounters() {
-        receivedCount.set(0)
-        timeoutCount.set(0)
-        textReceivedCount.text = "Received/Ack: 0"
-        textTimeoutCount.text = "Timeout: 0"
+    private fun resetStats() {
+        stationStatsMap.clear()
+        textResultLog.text = "No results yet."
+    }
+
+    private fun updateStats(stationId: Int, success: Boolean) {
+        val stats = stationStatsMap.getOrPut(stationId) { StationStats() }
+        if (success) {
+            stats.received++
+        } else {
+            stats.timeout++
+        }
+
+        // Update UI
+        runOnUiThread {
+            updateResultLog()
+        }
+    }
+
+    private fun updateResultLog() {
+        val sb = StringBuilder()
+        if (isMaster) {
+            val sortedKeys = stationStatsMap.keys.sorted()
+            for (key in sortedKeys) {
+                val stats = stationStatsMap[key]
+                sb.append("Station $key: OK=${stats?.received}  TO=${stats?.timeout}\n")
+            }
+        } else {
+            // Slave view
+            val myId = editStationId.text.toString().toIntOrNull() ?: 0
+            val stats = stationStatsMap[myId]
+            if (stats != null) {
+                sb.append("My Station ($myId): Responded=${stats.received}")
+            }
+        }
+        textResultLog.text = sb.toString()
     }
 
     private fun updateStatus(msg: String) {
-        textStatus.text = "Status: $msg"
+        runOnUiThread {
+            textStatus.text = "Status: $msg"
+        }
     }
 
     override fun onClick(p0: View?) {
