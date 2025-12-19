@@ -55,7 +55,7 @@
 
         <EditText
             android:id="@+id/edit_station_id"
-            android:layout_width="100dp"
+            android:layout_width="80dp"
             android:layout_height="wrap_content"
             android:hint="Station ID"
             android:inputType="number"
@@ -67,51 +67,116 @@
 
         <EditText
             android:id="@+id/edit_slave_count"
-            android:layout_width="100dp"
+            android:layout_width="80dp"
             android:layout_height="wrap_content"
-            android:hint="Slave Count"
+            android:hint="Slaves"
             android:inputType="number"
             android:visibility="gone"
             android:text="3"/>
-
+        
         <Space
             android:layout_width="8dp"
             android:layout_height="wrap_content"/>
+
+        <EditText
+            android:id="@+id/edit_delay_time"
+            android:layout_width="80dp"
+            android:layout_height="wrap_content"
+            android:hint="Delay(s)"
+            android:inputType="number"
+            android:text="3"/>
+        
+    </LinearLayout>
+    
+    <LinearLayout
+        android:id="@+id/layout_actions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        app:layout_constraintTop_toBottomOf="@+id/layout_mode"
+        android:padding="8dp">
 
         <Button
             android:id="@+id/button_stress"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="Stress Test" />
+
+        <Space
+            android:layout_width="16dp"
+            android:layout_height="wrap_content"/>
+
+        <Button
+            android:id="@+id/button_bt_scan"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="BT Scan" />
+
+        <com.google.android.material.switchmaterial.SwitchMaterial
+            android:id="@+id/switch_close_port_on_scan"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="16dp"
+            android:text="Close Port on Scan"
+            android:checked="true" />
+
     </LinearLayout>
 
     <LinearLayout
         android:id="@+id/layout_status_container"
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
         android:orientation="vertical"
-        app:layout_constraintTop_toBottomOf="@+id/layout_mode"
-        android:padding="16dp">
+        android:padding="16dp"
+        app:layout_constraintTop_toBottomOf="@+id/layout_actions"
+        app:layout_constraintBottom_toBottomOf="parent"
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
 
         <TextView
             android:id="@+id/text_status"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:text="Status: Idle"
-            android:textSize="16sp" />
-
-        <ScrollView
+            android:textSize="16sp"
+            android:layout_marginBottom="8dp"/>
+            
+        <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:maxHeight="300dp">
-             <TextView
-                android:id="@+id/text_result_log"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:text="Results will be shown here..."
-                android:textSize="14sp"
-                android:paddingTop="8dp"/>
-        </ScrollView>
+            android:layout_height="match_parent"
+            android:orientation="horizontal">
+
+            <ScrollView
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="#F5F5F5"
+                android:padding="4dp">
+                 <TextView
+                    android:id="@+id/text_result_log"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="RS485 Results..."
+                    android:textSize="12sp" />
+            </ScrollView>
+            
+            <Space android:layout_width="8dp" android:layout_height="match_parent"/>
+            
+            <ScrollView
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_weight="1"
+                android:background="#E0E0E0"
+                android:padding="4dp">
+                 <TextView
+                    android:id="@+id/text_bt_log"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="BT Devices..."
+                    android:textSize="12sp" />
+            </ScrollView>
+        </LinearLayout>
 
     </LinearLayout>
 
