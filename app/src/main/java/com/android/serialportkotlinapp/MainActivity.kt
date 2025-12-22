@@ -62,6 +62,8 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
 
     // BT Logic
     private var isBtScanning = false
+    private var isAutoScanEnabled = false
+    private var autoScanJob: Job? = null
     private val btDevices = mutableSetOf<String>()
 
     private val btReceiver = object : BroadcastReceiver() {
@@ -107,6 +109,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
         unregisterReceiver(btReceiver)
         mSerialPortManager.closeSerialPort()
         stressJob?.cancel()
+        autoScanJob?.cancel()
         scope.cancel()
     }
 
@@ -178,7 +181,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
         Log.d(TAG, "openPort: open port btn clicked!!!")
         try {
             val path = "/dev/ttyS3"
-            val baudrate = 115200
+            val baudrate = 9600
             val type = 1
 
             val success = mSerialPortManager.openSerialPort(path, baudrate, type)
@@ -187,7 +190,7 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
 
                 mSerialPortManager.onDataReceivedListener = { bytes ->
                     val received = String(bytes, StandardCharsets.UTF_8).trim()
-                    Log.d(TAG, "1 ------------ Received data: $received")
+                    Log.d(TAG, "Received data: $received")
                     runOnUiThread {
                         handleReceivedData(received)
                     }
@@ -321,107 +324,155 @@ class MainActivity : AppCompatActivity(), View.OnClickListener {
             return
         }
 
-        scope.launch {
-            isBtScanning = true
+        // 首次按下按鈕時，啟動自動掃描
+        if (!isAutoScanEnabled) {
+            isAutoScanEnabled = true
+            btnBtScan.text = "Stop Auto Scan"
+            startAutoScanLoop()
+            return
+        } else {
+            // 停止自動掃描
+            stopAutoScan()
+        }
+    }
+
+    private fun startAutoScanLoop() {
+        autoScanJob = scope.launch {
+            while (isActive && isAutoScanEnabled) {
+                // 執行一次掃描
+                performSingleBtScan()
+
+                // 等待 60 秒後再次掃描
+                if (isAutoScanEnabled) {
+                    for (i in 60 downTo 1) {
+                        if (!isAutoScanEnabled) break
+                        updateStatus("Next auto scan in $i seconds...")
+                        delay(1000)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun stopAutoScan() {
+        isAutoScanEnabled = false
+        autoScanJob?.cancel()
+        autoScanJob = null
+        btnBtScan.text = "BT Scan"
+        updateStatus("Auto scan stopped")
+    }
+
+    private suspend fun performSingleBtScan() {
+        if (isBtScanning) return
+
+        val bluetoothManager = getSystemService(Context.BLUETOOTH_SERVICE) as BluetoothManager
+        val adapter = bluetoothManager.adapter ?: return
+
+        isBtScanning = true
+        runOnUiThread {
             btnBtScan.isEnabled = false
+        }
 
-            // Clear previous BT results
-            btDevices.clear()
-            updateBtLog()
+        // Clear previous BT results
+        btDevices.clear()
+        updateBtLog()
 
-            // Get delay time from UI
-            val delaySeconds = editDelayTime.text.toString().toIntOrNull() ?: 0
-            val shouldClosePort = switchClosePortOnScan.isChecked
+        // Get delay time from UI
+        val delaySeconds = editDelayTime.text.toString().toIntOrNull() ?: 0
+        val shouldClosePort = switchClosePortOnScan.isChecked
 
-            if (shouldClosePort) {
-                updateStatus("Pausing SerialPort for BT Scan...")
+        if (shouldClosePort) {
+            updateStatus("Pausing SerialPort for BT Scan...")
 
-                // 1. Close SerialPort
-                withContext(Dispatchers.IO) {
-                    mSerialPortManager.closeSerialPort()
-                }
-
-                // GAP 1: Wait before starting BT Scan
-                if (delaySeconds > 0) {
-                    for (i in delaySeconds downTo 1) {
-                        updateStatus("Waiting driver release: $i s")
-                        delay(1000)
-                    }
-                }
-            } else {
-                // 串口保持開啟模式
-                updateStatus("BT Scan (port kept open)...")
-                Log.d(TAG, "BT Scan started with port open - serial communication continues")
+            // 1. Close SerialPort
+            withContext(Dispatchers.IO) {
+                mSerialPortManager.closeSerialPort()
             }
 
-            // 2. Start BT Scan
-            updateStatus(if (shouldClosePort) "Starting BT Discovery (10s)..." else "BT Scanning (10s) - SerialPort active...")
-            adapter.startDiscovery()
+            // GAP 1: Wait before starting BT Scan
+            if (delaySeconds > 0) {
+                for (i in delaySeconds downTo 1) {
+                    updateStatus("Waiting driver release: $i s")
+                    delay(1000)
+                }
+            }
+        } else {
+            // 串口保持開啟模式
+            updateStatus("BT Scan (port kept open)...")
+            Log.d(TAG, "BT Scan started with port open - serial communication continues")
+        }
 
-            // Scan for 10 seconds
-            delay(10000)
+        // 2. Start BT Scan
+        updateStatus(if (shouldClosePort) "Starting BT Discovery (10s)..." else "BT Scanning (10s) - SerialPort active...")
+        adapter.startDiscovery()
 
-            adapter.cancelDiscovery()
-            updateStatus("BT Discovery Stopped")
+        // Scan for 10 seconds
+        delay(10000)
 
-            if (shouldClosePort) {
-                // GAP 2: Wait before re-opening SerialPort
-                if (delaySeconds > 0) {
-                    for (i in delaySeconds downTo 1) {
-                        updateStatus("Waiting driver release: $i s")
-                        delay(1000)
+        adapter.cancelDiscovery()
+        updateStatus("BT Discovery Stopped")
+
+        if (shouldClosePort) {
+            // GAP 2: Wait before re-opening SerialPort
+            if (delaySeconds > 0) {
+                for (i in delaySeconds downTo 1) {
+                    updateStatus("Waiting driver release: $i s")
+                    delay(1000)
+                }
+            }
+
+            // 3. Re-open SerialPort
+            updateStatus("Re-opening SerialPort...")
+            val path = "/dev/ttyS3"
+            val baudrate = 9600
+            val type = 1
+
+            val success = withContext(Dispatchers.IO) {
+                try {
+                    mSerialPortManager.openSerialPort(path, baudrate, type)
+                } catch (e: Exception) {
+                    Log.e(TAG, "Failed to re-open port", e)
+                    false
+                }
+            }
+
+            if (success) {
+                // Restore listener
+                mSerialPortManager.onDataReceivedListener = { bytes ->
+                    val received = String(bytes, StandardCharsets.UTF_8).trim()
+                    runOnUiThread {
+                        Log.d(TAG, "Data received after port reopen: $received")
+                        handleReceivedData(received)
                     }
                 }
-
-                // 3. Re-open SerialPort
-                updateStatus("Re-opening SerialPort...")
-                val path = "/dev/ttyS3"
-                val baudrate = 115200
-                val type = 1
-
-                val success = withContext(Dispatchers.IO) {
-                    try {
-                        mSerialPortManager.openSerialPort(path, baudrate, type)
-                    } catch (e: Exception) {
-                        Log.e(TAG, "Failed to re-open port", e)
-                        false
-                    }
-                }
-
-                if (success) {
-                    // Restore listener
-                    mSerialPortManager.onDataReceivedListener = { bytes ->
-                        val received = String(bytes, StandardCharsets.UTF_8).trim()
-                        runOnUiThread {
-                            Log.d(TAG, "Data received after port reopen: $received")
-                            handleReceivedData(received)
-                        }
-                    }
-                    if (isMaster) {
-                        updateStatus("SerialPort Re-opened. Resuming Stress Test...")
-                    } else {
-                        updateStatus("SerialPort Re-opened. Resuming Slave Listening...")
-                    }
+                if (isMaster) {
+                    updateStatus("SerialPort Re-opened. Resuming Stress Test...")
                 } else {
-                    updateStatus("Failed to re-open SerialPort!")
+                    updateStatus("SerialPort Re-opened. Resuming Slave Listening...")
                 }
             } else {
-                // 串口未關閉，無需重新設置 listener
-                updateStatus("BT Scan completed - SerialPort remained active")
+                updateStatus("Failed to re-open SerialPort!")
             }
+        } else {
+            // 串口未關閉，無需重新設置 listener
+            updateStatus("BT Scan completed - SerialPort remained active")
+        }
 
-            isBtScanning = false
+        isBtScanning = false
+        runOnUiThread {
             btnBtScan.isEnabled = true
         }
     }
 
     private fun updateBtLog() {
-        val sb = StringBuilder()
-        sb.append("Found ${btDevices.size} devices:\n")
-        btDevices.forEach {
-            sb.append(it).append("\n")
+        runOnUiThread {
+            val sb = StringBuilder()
+            sb.append("Found ${btDevices.size} devices:\n")
+            btDevices.forEach {
+                sb.append(it).append("\n")
+            }
+            textBtLog.text = sb.toString()
         }
-        textBtLog.text = sb.toString()
     }
 
     private fun handleReceivedData(data: String) {
